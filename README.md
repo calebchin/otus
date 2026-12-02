@@ -1,4 +1,10 @@
-# otus
+<p align="center">
+  <img src="images/banner.png" alt="otus" height="100">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
 
 Speech to text for clinical interviews, with an automated deidentification pass. Everything runs locally; see `docs/design.md` for the full design.
 
@@ -104,3 +110,7 @@ uv run otus eval run eval/synthetic -c my_job.yaml --out <folder>   # resume or 
    ```
 
 To use only the transcripts a reviewer has finished, add `--only done.csv` to both `eval tags` and `eval import`. The CSV's `Annotated` column (or the one you pick with `--column`) lists the file names. After changing the mapping, re-import into a new folder; `eval run --out` with the earlier results folder rescores without detecting again.
+
+---
+
+<sub><a href="https://www.flaticon.com/free-icons/owl" title="owl icons">Owl icons created by Ole2000 - Flaticon</a></sub>
