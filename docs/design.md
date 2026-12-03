@@ -1,10 +1,10 @@
 # Otus — Audio Interview to Cleaned Transcript Design Doc
 
-Last updated: Nov 14, 2026
+Last updated: Dec 3, 2026
 
 ## Summary and motivation
 
-We are building a local pipeline that turns interview audio into a first-pass deidentified transcript, ready for human review. It combines speech-to-text (STT), speaker diarization and large language model (LLM) processing, and runs from the command line or a local web GUI.
+We are building a local pipeline that turns interview audio into a first-pass deidentified transcript, ready for human review. It combines speech-to-text (STT), speaker diarization and large language model (LLM) processing, and runs from the command line or a local desktop GUI.
 
 Interview data is hard to use in research and clinical settings for two reasons. Raw audio takes time to scrub through manually, and transcription pipelines are not yet common in many research workflows. Even after transcription, transcripts need a long manual deidentification pass to remove personal information such as names and locations before any downstream analysis.
 
@@ -24,7 +24,7 @@ The primary target is 100% recall on names and at least 95% recall on every othe
 
 | Metric | Target | Notes |
 | --- | --- | --- |
-| Recall on names | 100% | Measured on the synthetic evaluation set; gates the move to the review GUI |
+| Recall on names | 100% | Measured on the synthetic evaluation set; gates use of the review GUI on real interviews (D38) |
 | Recall on other entity types | ≥ 95% each | Measured per entity type; 100% is the long-term goal |
 | Transcription quality | Human review | Judged on sample runs, since no ground truth exists |
 | Throughput | Tracked | Hours of audio processed per hour, per hardware setup |
@@ -42,7 +42,8 @@ The core pipeline is a Python library; the first release is a single-user deskto
 
 - **Library:** all pipeline logic, with no UI or server assumptions.
 - **CLI:** runs jobs from a config file.
-- **GUI:** a local web app over the same library, possibly a native desktop app later.
+- **GUI:** a native window on the lab workstation over the same library, built from HTML; JavaScript calls the library through the window toolkit's bridge, with no HTTP server or socket (D26 in `docs/tasks/phase4.md`). It runs jobs as `otus run` subprocesses and follows their progress from the output directory (D28). Users who work only over SSH use the CLI.
+- **Remote GPU:** a workstation without a large GPU can run a job on a GPU workstation over SSH (key authentication only). Only commands and file paths cross SSH; interview data stays on the shared file system, mounted at the same path on every workstation (D27).
 - **Where models run:** STT, diarization and LLM models run on the user's machine, or on a local server workstation if installed there. No data leaves that machine. The LLM runs in a local vLLM server process in its own environment, started and stopped by the pipeline and reached only over a Unix domain socket.
 - **Offline operation:** after a one-time setup step done while connected (install packages, download all model weights), the pipeline runs with no network connection at all. See Operations and packaging.
 
@@ -67,9 +68,9 @@ The CLI and GUI run the same jobs; the review view is where humans approve the d
 
 The user runs a single command with a job config file. The config specifies models, transcription and deidentification parameters, hardware settings, data locations, and which stages to run (full pipeline, STT only from audio, or LLM only from existing transcripts). CLI flags override config defaults. Outputs are written to the configured output folder.
 
-### GUI (local web app)
+### GUI (desktop app)
 
-The user drags and drops audio files and picks task options. Options map one-to-one to the CLI config, with technical settings under an advanced section. A per-stage progress bar runs during processing, and the user is alerted when the job finishes.
+The user opens a list of jobs, or starts a new one by picking or dragging in a folder or individual audio files, and picks task options, including the entity types to redact. Before a run, the GUI checks that the job's models are present on the machine that will run it and offers to download them. Options map one-to-one to the CLI config, with technical settings under an advanced section. A per-stage progress bar runs during processing, and the user is alerted when the job finishes.
 
 ### Review
 
@@ -348,7 +349,7 @@ Testing uses example audio provided by the project owner, since the pipeline mus
 
 ### Phase 4: Review GUI
 
-- Local web app: drag-and-drop upload, job options, per-stage progress, completion alert
+- Desktop app: file picker and drag and drop, job options, local or remote (SSH) GPU, per-stage progress, completion alert
 - Review view: redaction stats, highlighted spans with type and confidence, flagged edge cases
 - Approve, reject, add and hand-edit; bulk actions by name; keyboard navigation by confidence
 - Review states, audit trail, rendering the clean transcript from original plus decisions
@@ -361,7 +362,6 @@ Testing uses example audio provided by the project owner, since the pipeline mus
 - Audio playback synced to the transcript in review (likely an early version 2 feature; word timestamps are already produced)
 - Conflict handling when multiple reviewers open the same file
 - Multi-user server deployment with authentication
-- Native desktop app
 - Liability and sign-off enforcement
 - Presets
 - SRT/VTT and other audio-linked output formats
