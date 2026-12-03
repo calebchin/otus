@@ -357,6 +357,9 @@ class AuditAction(StrEnum):
     REJECTED = "rejected"
     ADDED = "added"
     EDITED = "edited"
+    RETYPED = "retyped"
+    SIGNED_OFF = "signed_off"
+    REOPENED = "reopened"
 
 
 class RedactionSpan(_Model):
@@ -387,14 +390,17 @@ class RedactionSpan(_Model):
 
 
 class AuditEvent(_Model):
-    """One recorded change to a redaction span: who, when, and what changed."""
+    """One recorded change: who, when, and what changed. ``span_id`` is None for
+    whole-transcript events (sign-off, reopen). Never holds transcript text."""
 
-    span_id: str
+    span_id: str | None = None
     action: AuditAction
     actor: str
     timestamp: AwareDatetime
     before: SpanStatus | None = None
     after: SpanStatus | None = None
+    type_before: str | None = None
+    type_after: str | None = None
 
 
 class TranscriptRef(_Model):
@@ -405,13 +411,26 @@ class TranscriptRef(_Model):
 
 
 class RedactionLayer(_Model):
-    """Redaction decisions kept separately from the original transcript."""
+    """Redaction decisions kept separately from the original transcript.
 
-    schema_version: Literal[1] = 1
+    ``source_hash`` is set on a review copy: the SHA-256 of the ``detect_phi`` layer it
+    started from. (Schema 2 added it, whole-transcript audit events and type changes;
+    schema 1 files still load.)
+    """
+
+    schema_version: Literal[2] = 2
     transcript: TranscriptRef
     spans: list[RedactionSpan] = []
     review_state: ReviewState = ReviewState.UNREVIEWED
     audit: list[AuditEvent] = []
+    source_hash: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade_v1(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("schema_version") == 1:
+            return {**data, "schema_version": 2}  # schema 2 only added optional fields
+        return data
 
     @model_validator(mode="after")
     def _consistent_ids(self) -> RedactionLayer:
@@ -420,7 +439,7 @@ class RedactionLayer(_Model):
             raise ValueError("span ids must be unique")
         known = set(ids)
         for i, event in enumerate(self.audit):
-            if event.span_id not in known:
+            if event.span_id is not None and event.span_id not in known:
                 raise ValueError(f"audit event {i} refers to an unknown span id")
         return self
 

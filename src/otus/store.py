@@ -26,7 +26,7 @@ from typing import IO, TypeVar
 from pydantic import BaseModel
 
 from otus.config import Stage
-from otus.models import FileStatus, RunManifest, Transcript
+from otus.models import FileStatus, RedactionLayer, RunManifest, Transcript, TranscriptMode
 
 FILE_ID_LENGTH = 16
 """Hex characters of the content hash used as a file ID."""
@@ -197,6 +197,32 @@ class ArtifactStore:
         path = self.artifact_path(file_id, stage, variant, suffix=".words.tsv")
         self._write_text(path, transcript_to_words_tsv(transcript))
         return path
+
+    # --- review layers (outside the stage artifacts, so stage reruns never touch them) ---
+
+    def review_path(self, file_id: str, mode: TranscriptMode) -> Path:
+        """Path of a file's review layer, ``review.<mode>.json``."""
+        return self.file_dir(file_id) / f"review.{mode.value}.json"
+
+    def write_review(self, layer: RedactionLayer) -> Path:
+        """Atomically write a review layer."""
+        path = self.review_path(layer.transcript.file_id, layer.transcript.mode)
+        self._write_text(path, layer.model_dump_json(indent=2))
+        return path
+
+    def read_review(self, file_id: str, mode: TranscriptMode) -> RedactionLayer | None:
+        """Read a file's review layer, or None if review has not started."""
+        path = self.review_path(file_id, mode)
+        return self._read(path, RedactionLayer) if path.is_file() else None
+
+    def archive_review(self, file_id: str, mode: TranscriptMode, stamp: str) -> Path:
+        """Rename a review layer to ``review.<mode>.<stamp>.json`` and return the new path."""
+        path = self.review_path(file_id, mode)
+        target = path.with_name(f"review.{mode.value}.{_checked_name(stamp, 'stamp')}.json")
+        if target.exists():
+            raise StoreError(f"{target.name} already exists")
+        path.rename(target)
+        return target
 
     # --- job-level exports ----------------------------------------------------------
 

@@ -31,6 +31,7 @@ from otus.models import (
     DetectorSource,
     RedactionLayer,
     RedactionSpan,
+    SpanStatus,
     Transcript,
     TranscriptMode,
     TranscriptRef,
@@ -405,7 +406,8 @@ def merge(
     return merged
 
 
-def _normalise(surface: str) -> str:
+def normalise_surface(surface: str) -> str:
+    """The form under which surfaces of one entity type share a tag."""
     return " ".join(surface.casefold().split())
 
 
@@ -434,7 +436,7 @@ def deidentify(
     spans: list[RedactionSpan] = []
     for i, (start, end, entity_type, sources, confidence) in enumerate(merged):
         per_type = indexes.setdefault(entity_type, {})
-        n = per_type.setdefault(_normalise(text[start:end]), len(per_type) + 1)
+        n = per_type.setdefault(normalise_surface(text[start:end]), len(per_type) + 1)
         entity = by_name[entity_type]
         spans.append(
             RedactionSpan(
@@ -543,4 +545,27 @@ def render_clean(
         transcript,
         layer,
         lambda span, original: span.tag if redacts(span, by_name, threshold) else None,
+    )
+
+
+def redacts_reviewed(span: RedactionSpan, by_name: dict[str, EntityType], threshold: float) -> bool:
+    """Whether the reviewed clean text replaces ``span``: approved and manual spans
+    always, rejected spans never, still-proposed spans by the unreviewed rule (D30)."""
+    if span.status is SpanStatus.PROPOSED:
+        return redacts(span, by_name, threshold)
+    return span.status is not SpanStatus.REJECTED
+
+
+def render_reviewed_clean(
+    transcript: Transcript,
+    layer: RedactionLayer,
+    entity_types: Sequence[EntityType],
+    threshold: float,
+) -> str:
+    """Like ``render_clean``, but following the reviewer's decisions (D30)."""
+    by_name = {e.name: e for e in entity_types}
+    return _render(
+        transcript,
+        layer,
+        lambda span, original: span.tag if redacts_reviewed(span, by_name, threshold) else None,
     )

@@ -175,7 +175,8 @@ def test_examples_cover_every_top_level_artifact() -> None:
 def test_top_level_artifacts_carry_schema_version(model: type[BaseModel]) -> None:
     expected = (
         2
-        if model in (FileStatus, ValidationResult, AudioInfo, SpeakerCorrection, DeidReport)
+        if model
+        in (FileStatus, ValidationResult, AudioInfo, SpeakerCorrection, DeidReport, RedactionLayer)
         else 1
     )
     assert model.model_fields["schema_version"].default == expected
