@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 7
 """Newest config schema version this code reads. Older versions are migrated on load."""
 
 
@@ -90,11 +90,20 @@ class DataConfig(_Model):
     input_dir: Path
     output_dir: Path
     audio_extensions: list[str] = [".wav", ".m4a", ".mp3"]
+    files: list[Path] | None = Field(None, min_length=1)
+    """Process only these files: paths relative to ``input_dir``, or absolute paths
+    inside it (D39). Made absolute on load; checked at job setup."""
 
     @field_validator("input_dir", "output_dir")
     @classmethod
     def _make_absolute(cls, path: Path) -> Path:
         return _absolute(path)
+
+    @model_validator(mode="after")
+    def _files_under_input_dir(self) -> DataConfig:
+        if self.files is not None:
+            self.files = [self.input_dir / path.expanduser() for path in self.files]
+        return self
 
 
 class SampleConfig(_Model):
@@ -332,6 +341,7 @@ def _migrate(raw: dict[str, Any]) -> dict[str, Any]:
     # 4 -> 5 added llm_server.max_output_tokens, max_concurrency and reasoning_effort,
     # and transcription.draft_model, which have defaults.
     # 5 -> 6 added diarization.turn_offset_s, which has a default.
+    # 6 -> 7 added data.files, which defaults to None (the whole input_dir).
     return {**raw, "schema_version": CURRENT_SCHEMA_VERSION}
 
 

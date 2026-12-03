@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -117,17 +118,26 @@ class JobSummary:
         return EXIT_FILES_FAILED if self.failed else EXIT_OK
 
 
-def discover_inputs(input_dir: Path, extensions: list[str]) -> Discovery:
-    """Find audio files under ``input_dir`` at any depth, sorted by path.
+def discover_inputs(
+    input_dir: Path, extensions: list[str], listed: list[Path] | None = None
+) -> Discovery:
+    """Find audio files under ``input_dir`` at any depth, sorted by path; or, if
+    ``listed`` is given, exactly those files (``data.files``, D39).
 
     Extensions match case-insensitively. Files with the same contents as an earlier
     file are returned as duplicates. Raises ``JobSetupError`` if ``input_dir`` is not a
-    directory or a file cannot be read.
+    directory, a file cannot be read, or a listed file is missing, outside
+    ``input_dir`` or has an extension not in ``extensions``.
     """
     if not input_dir.is_dir():
         raise JobSetupError(f"input_dir {input_dir} is not a directory")
     wanted = {ext.lower() for ext in extensions}
-    paths = sorted(p for p in input_dir.rglob("*") if p.is_file() and p.suffix.lower() in wanted)
+    if listed is None:
+        paths = sorted(
+            p for p in input_dir.rglob("*") if p.is_file() and p.suffix.lower() in wanted
+        )
+    else:
+        paths = sorted({_listed_input(p, input_dir, wanted) for p in listed})
     files: list[InputFile] = []
     duplicates: list[Duplicate] = []
     seen: set[str] = set()
@@ -143,6 +153,21 @@ def discover_inputs(input_dir: Path, extensions: list[str]) -> Discovery:
             seen.add(file.file_id)
             files.append(file)
     return Discovery(files=files, duplicates=duplicates)
+
+
+def _listed_input(path: Path, input_dir: Path, wanted: set[str]) -> Path:
+    """Check one ``data.files`` entry (already absolute) and return it under
+    ``input_dir``, normalised. Lexical, like folder discovery, which follows symlinks."""
+    root = Path(os.path.normpath(input_dir))
+    path = Path(os.path.normpath(path))
+    if not path.is_relative_to(root):
+        raise JobSetupError(f"data.files: {path} is not inside input_dir {input_dir}")
+    path = input_dir / path.relative_to(root)
+    if not path.is_file():
+        raise JobSetupError(f"data.files: {path} does not exist or is not a file")
+    if path.suffix.lower() not in wanted:
+        raise JobSetupError(f"data.files: {path} does not have an allowed audio extension")
+    return path
 
 
 def stage_hashes(config: JobConfig) -> dict[Stage, str]:
@@ -397,7 +422,9 @@ def run_job(
     if config.sample.enabled:
         job_id = sample_job_id(job_id)
     store = ArtifactStore(config.data.output_dir, config.data.input_dir, job_id)
-    discovery = discover_inputs(config.data.input_dir, config.data.audio_extensions)
+    discovery = discover_inputs(
+        config.data.input_dir, config.data.audio_extensions, config.data.files
+    )
     files = discovery.files
     if config.sample.enabled:
         files = select_sample(

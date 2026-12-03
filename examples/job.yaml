@@ -1,6 +1,6 @@
 # Example otus job config. Every field is shown; omitted fields take the defaults
 # listed here. Print the full schema with: uv run otus config schema
-schema_version: 6
+schema_version: 7
 
 data:
   input_dir: /path/to/interview/audio

@@ -138,6 +138,15 @@ def run(
             help="Write full tracebacks to the log file. They may contain transcript content.",
         ),
     ] = False,
+    file: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--file",
+            help="Process only this file (repeatable); it must be inside data.input_dir. "
+            "Relative paths resolve against the current folder. Overrides data.files.",
+            show_default=False,
+        ),
+    ] = None,
     job_id: Annotated[
         str | None,
         typer.Option(
@@ -168,6 +177,9 @@ def run(
         overrides += [("sample.enabled", True), ("sample.n_files", sample)]
     if no_resume:
         overrides.append(("stages.resume", False))
+    if file:
+        # Unlike data.files in a config, a shell path is relative to the current folder.
+        overrides.append(("data.files", [str(Path(f).expanduser().absolute()) for f in file]))
 
     try:
         job = resolve_config(config, overrides)

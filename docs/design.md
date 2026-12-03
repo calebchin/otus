@@ -180,7 +180,7 @@ One validated config per job, with CLI flags overriding its defaults; failed fil
 - Presets (e.g. names only) will be added after the first pipeline stage is implemented.
 - Batch behavior: if one file fails, skip it, report it, and continue. A rerun picks up from the last completed stage per file.
 - Job ID: the config file's name without its extension (`job.yaml` → `job`), overridable with `--job-id`. Rerunning the same config resumes the same job.
-- Input discovery: audio files are found recursively under `input_dir`, at any depth.
+- Input discovery: audio files are found recursively under `input_dir`, at any depth. `data.files` limits a job to the listed files, given relative to `input_dir` or as absolute paths inside it; `otus run --file` (repeatable) overrides it, with relative paths resolved against the current folder; a missing, outside or non-audio listed file fails at setup.
 - Duplicate inputs: files with identical contents share a file ID. The first by sorted path is processed; the others are reported as duplicates and do not count as failures.
 
 **Proposed schema**
@@ -210,6 +210,7 @@ class DataConfig(BaseModel):
     input_dir: Path
     output_dir: Path
     audio_extensions: list[str] = [".wav", ".m4a", ".mp3"]
+    files: list[Path] | None = None      # only these files (relative to input_dir); None = all
 
 
 class SampleConfig(BaseModel):
@@ -275,7 +276,7 @@ class ComputeConfig(BaseModel):
 
 
 class JobConfig(BaseModel):
-    schema_version: int = 6              # 2 added diarization.speaker_gap_tolerance_s; 3 switched the diarization model, made num_speakers a cap and added .mp3; 4 added deid.llm_server; 5 added llm_server limits and transcription.draft_model; 6 added diarization.turn_offset_s
+    schema_version: int = 7              # 2 added diarization.speaker_gap_tolerance_s; 3 switched the diarization model, made num_speakers a cap and added .mp3; 4 added deid.llm_server; 5 added llm_server limits and transcription.draft_model; 6 added diarization.turn_offset_s; 7 added data.files
     data: DataConfig
     sample: SampleConfig = SampleConfig()
     stages: StagesConfig = StagesConfig()
