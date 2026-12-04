@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Only our own files and Qt's bridge script; no inline script, no eval, no network. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' qrc:; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>otus</title>
+<link rel="stylesheet" href="style.css">
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="logo">otus</div>
+  <nav class="pill" aria-label="Pages">
+    <button type="button" data-page="jobs" aria-pressed="true">Jobs</button>
+    <button type="button" data-page="settings" aria-pressed="false">Settings</button>
+  </nav>
+</header>
+
+<main id="jobs-page" class="page">
+  <div class="card">
+    <div class="row between">
+      <h2>Jobs</h2>
+      <span class="meta" id="outdir"></span>
+    </div>
+    <div id="jobs" aria-live="polite"></div>
+  </div>
+</main>
+
+<main id="settings-page" class="page" hidden>
+  <form class="card" id="settings-form">
+    <h2>Settings</h2>
+    <p class="muted">Leave a field empty to use the site value shown in grey.</p>
+    <div id="fields"></div>
+    <div class="row">
+      <button type="submit" class="btn">Save</button>
+      <span id="settings-status" role="status"></span>
+    </div>
+    <p class="meta" id="settings-files"></p>
+  </form>
+</main>
+</body>
+</html>

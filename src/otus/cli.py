@@ -220,6 +220,14 @@ def _fail_setup(message: str) -> NoReturn:
     raise typer.Exit(EXIT_SETUP_ERROR)
 
 
+@app.command()
+def gui() -> None:
+    """Open the otus desktop window."""
+    from otus.gui.app import main as gui_main  # Qt loads only for this command
+
+    raise typer.Exit(gui_main())
+
+
 @config_app.command("schema")
 def config_schema() -> None:
     """Print the job config JSON Schema."""

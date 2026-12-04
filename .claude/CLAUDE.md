@@ -26,6 +26,7 @@ Use `uv` for everything. Do not use `pip` directly.
 uv sync                          # install dependencies
 uv run pytest                    # fast tests (no GPU, no model downloads)
 uv run pytest -m gpu             # tests that load real models (only when asked)
+uv run pytest -m gui             # tests that open a real Qt window (QT_QPA_PLATFORM=offscreen without a display)
 uv run ruff check .              # lint
 uv run ruff format .             # format
 uv run mypy src                  # type check
@@ -64,6 +65,7 @@ Before finishing any task, run `uv run ruff check .`, `uv run ruff format --chec
 - The pipeline must run with no network connection. Real backends load weights from the local cache only and import model libraries lazily (inside the factory), never at import time of `otus.backends.registry`.
 - NER uses `OpenMed/privacy-filter-nemotron-v2`; LLM uses GPT-OSS 120B. Both run locally.
 - GPT-OSS runs in a vLLM server with its own environment, never installed into the pipeline's: its locked `pyproject.toml`/`uv.lock` ship in `src/otus/backends/vllm_server/`, and `otus models download` builds it under `~/.cache/otus/vllm-server/<lock hash>/` (or `$OTUS_CACHE`). To change the vLLM version, edit that `pyproject.toml` and run `uv lock --project src/otus/backends/vllm_server`. The server listens only on a Unix socket and always runs with the network guard in `vllm_server/guard/sitecustomize.py`; never add a TCP option or remove the guard.
+- The GUI (`otus.gui`) uses PyQt6 and Qt WebEngine directly (D26 in `docs/tasks/phase4.md`); never `pywebview`. Its page loads only from `file://` under a strict content security policy (no inline script, no `eval`, no network), and the library never imports `otus.gui` or PyQt6.
 - Do not add new dependencies without saying so in your summary and explaining why.
 
 ## How to work a task

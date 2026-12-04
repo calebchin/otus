@@ -43,7 +43,7 @@ The core pipeline is a Python library; the first release is a single-user deskto
 - **Library:** all pipeline logic, with no UI or server assumptions.
 - **CLI:** runs jobs from a config file.
 - **GUI:** a native window on the lab workstation over the same library, built from HTML; JavaScript calls the library through the window toolkit's bridge, with no HTTP server or socket (D26 in `docs/tasks/phase4.md`). It runs jobs as `otus run` subprocesses and follows their progress from the output directory (D28). Users who work only over SSH use the CLI.
-- **Remote GPU:** a workstation without a large GPU can run a job on a GPU workstation over SSH (key authentication only). Only commands and file paths cross SSH; interview data stays on the shared file system, mounted at the same path on every workstation (D27).
+- **Remote GPU:** a workstation without a large GPU can run a job on a GPU workstation over SSH (key authentication only). Only commands and file paths cross SSH; interview data stays on the shared file system, mounted at the same path on every workstation (D27). Settings and job folders live where the GPU host can read them, with per-organization paths in a site file in the user's home folder, and each machine's model weights go in a configurable cache folder on its own disk or the shared file system (D43, D44).
 - **Where models run:** STT, diarization and LLM models run on the user's machine, or on a local server workstation if installed there. No data leaves that machine. The LLM runs in a local vLLM server process in its own environment, started and stopped by the pipeline and reached only over a Unix domain socket.
 - **Offline operation:** after a one-time setup step done while connected (install packages, download all model weights), the pipeline runs with no network connection at all. See Operations and packaging.
 
@@ -70,7 +70,7 @@ The user runs a single command with a job config file. The config specifies mode
 
 ### GUI (desktop app)
 
-The user opens a list of jobs, or starts a new one by picking or dragging in a folder or individual audio files, and picks task options, including the entity types to redact. Before a run, the GUI checks that the job's models are present on the machine that will run it and offers to download them. Options map one-to-one to the CLI config, with technical settings under an advanced section. A per-stage progress bar runs during processing, and the user is alerted when the job finishes.
+The user opens a list of jobs, or starts a new one by picking a folder or individual audio files, and picks task options, including the entity types to redact. Before a run, the GUI checks that the job's models are present on the machine that will run it and offers to download them. Options map one-to-one to the CLI config, with technical settings under an advanced section. A per-stage progress bar runs during processing, and the user is alerted when the job finishes.
 
 ### Review
 
@@ -350,7 +350,7 @@ Testing uses example audio provided by the project owner, since the pipeline mus
 
 ### Phase 4: Review GUI
 
-- Desktop app: file picker and drag and drop, job options, local or remote (SSH) GPU, per-stage progress, completion alert
+- Desktop app: file and folder pickers, job options, local or remote (SSH) GPU, per-stage progress, completion alert
 - Review view: redaction stats, highlighted spans with type and confidence, flagged edge cases
 - Approve, reject, add and hand-edit; bulk actions by name; keyboard navigation by confidence
 - Review states, audit trail, rendering the clean transcript from original plus decisions

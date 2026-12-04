@@ -14,7 +14,7 @@ The design doc was silent or had an open question on each item below. Tasks that
 
 | ID | Question | Decision | Affects |
 | --- | --- | --- | --- |
-| D26 | **What form the GUI takes (Dec 3, 2026).** A browser-based local web app needs a TCP port, which hard rule 4 forbids even on loopback. | A native window on the lab workstation, built from the HTML mockup (`docs/mockups/ui.html`). JavaScript calls the Python library directly through the window toolkit's bridge; there is no HTTP server and no socket of any kind. Candidate toolkit: `pywebview[qt]` (pip-installable, no system packages), confirmed by a spike in P4-01. Users who work only over SSH use the CLI. "Native desktop app" leaves "Deferred to later versions". | P4-01, design doc |
+| D26 | **What form the GUI takes (Dec 3, 2026).** A browser-based local web app needs a TCP port, which hard rule 4 forbids even on loopback. | A native window on the lab workstation, built from the HTML mockup (`docs/mockups/ui.html`). JavaScript calls the Python library directly through the window toolkit's bridge; there is no HTTP server and no socket of any kind. Toolkit (P4-02 spike, Dec 3, 2026): **PyQt6 with Qt WebEngine and QWebChannel**, used directly. `pywebview` was rejected: its JavaScript bridge needs `eval` (`new Function`), and it starts a localhost HTTP server for any page address that is not a `file://` URL, even with `http_server=False`. With PyQt6 the page loads from `file://` under a policy that allows only our own scripts and Qt's bridge script (no inline script, no `eval`, no network); on macOS no TCP or UDP socket was seen in the GUI or web engine process over the window's life. The PyQt6 Linux wheels need glibc 2.34 or later (the lab's Ubuntu has 2.39). Users who work only over SSH use the CLI. "Native desktop app" leaves "Deferred to later versions". | P4-01, design doc |
 | D27 | **Running on a GPU workstation over SSH (Dec 3, 2026).** Many lab workstations have no large GPU; researchers reach a GPU workstation over SSH, and both share one mounted file system. | Allowed. Only commands and file paths cross SSH (file names contain no PHI, see design → Privacy); interview data stays on the shared file system. Every workstation mounts it at the same path, so no path mapping. Authentication is by SSH key only: ssh runs with `BatchMode=yes` and never prompts; unknown host keys are refused, not auto-accepted. Two jobs on one GPU is handled by issue #7, not here. | P4-01, P4-03, design doc |
 | D28 | **How the GUI runs the pipeline.** | The GUI never calls `run_job` in its own process. It starts `otus run` as a subprocess (prefixed with `ssh <host>` for D27) and follows progress by reading the job's `run-*.jsonl` log and per-file `status.json` from the output directory. Local and remote runs therefore look the same to the GUI, and model memory stays out of the GUI process. | P4-01, P4-03 |
 | D29 | **Where review decisions live.** The redaction layer is a `detect_phi` stage artifact; a rerun of that stage (changed config or prompt) overwrites it. | A separate file, `<file_dir>/review.<mode>.json` (a `RedactionLayer`), created from the `detect_phi` layer the first time a transcript is opened for review. It records the SHA-256 of the `detect_phi` layer it started from. If that layer later changes, the review is marked stale and the GUI must ask before starting over; the old review file is kept as `review.<mode>.<timestamp>.json`. Decisions are not carried over to new spans (later work). | P4-00 |
@@ -31,12 +31,13 @@ The design doc was silent or had an open question on each item below. Tasks that
 | D40 | **A jobs home screen (Dec 3, 2026).** | The GUI opens on a list of jobs found under its output folder, each with its files, pipeline status and review state, read from the manifest, `status.json` and review files. No new state is stored for it. | P4-02 |
 | D41 | **Job options in the GUI (Dec 3, 2026).** | The form shows transcript mode, where to run (this machine or the GPU host) and the stages (full run; "rerun deidentification" is an action on an existing job). Entity types can be edited per job: name, description, tag and action, with NER labels under Advanced. Everything else is the job's YAML under Advanced, validated before the job starts. Edits apply to that job's config only (saving them as reusable presets stays deferred). Changing entity types on an existing job reruns `detect_phi`, which marks any review stale (D29). | P4-03 |
 | D42 | **Model check and download in the GUI (Dec 3, 2026).** Once issue #7 picks models per machine, the models a job needs are only known from its config and the machine it runs on. | Before a run, the GUI runs `otus models check --config <job>` on the machine that will run it (over SSH for the GPU host) and enables Run only when it passes. If models are missing, a Download button runs `otus models download --config <job>` there. Both are subprocesses, like runs (D28). Download needs a network connection; the GUI says so when it fails. | P4-03 |
+| D43 | **Where GUI jobs and settings live (Dec 3, 2026).** Home folders are not shared between workstations; the shared file system is something like `/scratch/<user>`. Other organizations will lay this out differently, and users have no sudo. | Two YAML files on the lab workstation, neither needing sudo: a **site file**, written once by the install (`$OTUS_SITE_CONFIG`, else `$XDG_CONFIG_HOME/otus/site.yaml`, usually `~/.config/otus/site.yaml`), and the user's own `gui.yaml` beside it, which overrides any site value and is the only file the settings page edits. They hold: the output folder (e.g. `/scratch/$USER/otus`); the base job config new jobs start from (the data owners' entity types; if unset, `examples/job.yaml` shipped as package data); and the GPU hosts. Hosts are a list (one host for now), each with its SSH name, the command that runs otus there, and its `cache_dir` (D44). `$VAR` and `~` are expanded on the lab workstation, so only absolute paths reach the GPU host; usernames are the same on every machine. Each job's config is saved as `<output folder>/<job_id>/job.yaml` and runs with `--job-id`; the job ID defaults to the chosen folder or file name plus the date, editable. Nothing a GPU host reads is under a home folder. **Test connection** checks the output folder really is shared: it writes a marker file there, checks the host sees it over SSH, and deletes it; if not, remote runs stay disabled with a message naming the folder. It never writes to input folders. | P4-02, P4-03, P4-05 |
+| D44 | **Where model weights go (Dec 3, 2026).** Downloads run on the machine that will run the job (D42). otus already honours `HF_HUB_CACHE` (Hugging Face weights, including GPT-OSS), `CRISPERWHISPER_CACHE` (converted CrisperWhisper) and `OTUS_CACHE` (vLLM server environment, tokenizer vocabulary, warm-up marker); all default to the home folder. | Each machine entry (the local workstation and each GPU host) may set `cache_dir`, on that machine's own disk or on the shared file system (e.g. `/scratch/$USER/otus-cache`). The GUI runs check, download and run with `HF_HUB_CACHE`, `CRISPERWHISPER_CACHE` and `OTUS_CACHE` set under it (`huggingface/`, `crisperwhisper/`, `otus/`), the same three for all three commands so a check is valid for the run. Unset means otus' current defaults. CLI users over SSH set the same variables themselves (README). The Hugging Face token is never put on a command line. The GPU kernels vLLM, FlashInfer and Triton compile at warm-up may also be cached under the home folder; P4-05 starts by finding where they go on the GPU host and redirecting them under `cache_dir` too, so the warm-up marker never outlives its kernels. | P4-03, P4-05 |
+| D45 | **Picking input files (Dec 3, 2026).** Full paths from a drag and drop are only available through script evaluation, which the page's content security policy blocks. | Native file and folder pickers only; no drag and drop. The page keeps a strict policy with no `'unsafe-eval'`. | P4-02, P4-03 |
 
 ### Open
 
-| ID | Question | Proposed answer | Affects |
-| --- | --- | --- | --- |
-| D43 | **Where GUI jobs live and what they start from.** | A settings file, `~/.config/otus/gui.yaml`, holds the output folder, the GPU host (if any) and the base job config that new jobs start from (the lab's config with the data owners' entity types; if unset, a copy of `examples/job.yaml` shipped as package data). Each GUI job saves its config as `<output folder>/<job_id>/job.yaml` and runs with `--job-id`. The job ID defaults to the chosen folder or file name plus the date, editable. A settings page edits the settings file. | P4-02, P4-03 |
+None.
 
 ---
 
@@ -89,11 +90,11 @@ The design doc was silent or had an open question on each item below. Tasks that
 **Depends on:** D26, D40, D43.
 
 **Scope**
-- First, a spike, reported before building on it: `pywebview[qt]` installs alongside `torch` in the lockfile; the window opens with no HTTP server and no socket (checked under the network guard); the page loads only local files, with a content security policy that blocks remote content; drag and drop yields full file paths. New dependency, named in the summary.
+- First, a spike, reported before building on it (done; see D26): the toolkit installs alongside `torch` in the lockfile; the window opens with no HTTP server and no socket (checked under the network guard); the page loads only local files, with a content security policy that blocks remote content. New dependency, named in the summary.
 - `otus gui` command; the GUI code lives outside the `otus` library package or in a `otus.gui` module that the library never imports.
 - Settings file and settings page (D43).
 - Jobs page: one row per job, expandable to its files, each with pipeline status (from `status.json`) and review state (from the review file, else "not started"). Refreshes while a job runs.
-- Fonts bundled with the app; nothing loaded from the network.
+- Nothing loaded from the network. (Built with system fonts rather than bundled font files; bundling the mockup's fonts can come later.)
 
 **Acceptance criteria**
 - Window start-up opens no socket (test with the network guard and a stub window).
@@ -107,7 +108,7 @@ The design doc was silent or had an open question on each item below. Tasks that
 **Depends on:** P4-01, P4-02, D41, D42, D43.
 
 **Scope**
-- New job page: pick files or a folder (dialogs and drag and drop); job ID; transcript mode; where to run (this machine only until P4-05); entity type editor; Advanced YAML. The config is validated with the existing config loader before anything starts.
+- New job page: pick files or a folder with the native pickers (no drag and drop, D45); job ID; transcript mode; where to run (this machine only until P4-05); entity type editor; Advanced YAML. The config is validated with the existing config loader before anything starts.
 - Models: Check runs `otus models check`; if it fails, Download runs `otus models download`; Run stays disabled until Check passes.
 - Run starts `otus run --config <job>/job.yaml --job-id <job_id>` in its own session, so closing the window does not stop it. Progress (per file, per stage) comes from the run log and `status.json`. Cancel sends Ctrl-C to the process group; the job can be resumed with Run. A finished job raises a desktop notification.
 - "Rerun deidentification" on an existing job (stages from `detect_phi`).
@@ -139,14 +140,18 @@ The design doc was silent or had an open question on each item below. Tasks that
 
 **Depends on:** P4-03.
 
+**Depends on:** D43, D44.
+
 **Scope**
-- GPU host in settings, with a Test connection button (`ssh -o BatchMode=yes <host> otus --version`, compared with the local version).
+- First, a spike on the GPU host, reported before building on it: with `cache_dir` set, run `otus models download` and one job, then list everything new under the home folder (vLLM, FlashInfer, Triton and torch compile caches). Each must move under `cache_dir` through an environment variable, or be reported.
+- GPU host in settings, with a Test connection button (`ssh -o BatchMode=yes <host> <otus command> --version`, compared with the local version, plus the shared-folder marker check of D43).
 - Check, download, run and cancel use the same commands as P4-03 prefixed with `ssh -o BatchMode=yes <host>`; runs start under `nohup` with a PID file in the job folder so they survive a closed window or dropped connection; Cancel signals that PID over SSH.
 - Clear messages for: key not loaded, unknown host key ("connect once from a terminal"), `otus` missing or a different version on the host.
 
 **Acceptance criteria**
 - With a fake `ssh` on `PATH` that runs commands locally: run, progress, cancel and resume work as in P4-03.
-- The command line sent over SSH contains only the `otus` command, flags and paths.
+- The command line sent over SSH contains only the `otus` command, flags, paths and the D44 cache variables.
+- Nothing is written under the GPU host's home folder by check, download or run when `cache_dir` is set (from the spike's list).
 
 ## Later in this phase
 
