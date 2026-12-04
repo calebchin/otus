@@ -237,3 +237,6 @@ runs/
 
 # Claude Code local settings (keep .claude/CLAUDE.md tracked)
 .claude/settings.local.json
+
+# Demo jobs from scripts/demo_review.py
+otus-demo/
