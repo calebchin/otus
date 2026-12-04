@@ -1,12 +1,14 @@
 """The jobs in an output folder, with each file's pipeline status and review state (D40).
 
-Built only from what jobs already write (the run manifest, ``status.json``, the ingest
-artifact and review files), so the GUI stores no state of its own. Never reads
-transcript text.
+Built only from what jobs already write (the job's ``job.yaml`` from the GUI, the run
+manifest, ``status.json``, the ingest artifact, the run log's stage events and review
+files), so the GUI stores no state of its own. Never reads transcript text.
 """
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
@@ -46,6 +48,9 @@ class FileRow(BaseModel):
     stage: Stage | None = None
     """The failed stage, or the next stage to run for an incomplete file."""
     error_code: str | None = None
+    in_flight: Stage | None = None
+    """The stage the newest run log shows started and not yet ended for this file: the
+    stage running now, if the job is running."""
     review: ReviewState | Literal["not_started"] | None = None
     """None until PHI detection has run."""
 
@@ -57,37 +62,74 @@ class JobRow(BaseModel):
     started_at: AwareDatetime | None = None
     finished_at: AwareDatetime | None = None
     files: list[FileRow] = []
+    has_config: bool = False
+    """The job has a ``job.yaml`` (it was set up in the GUI), so it can be run from there."""
     problem: str | None = None
     """Set when the job's records cannot be read (e.g. written by another otus version)."""
 
 
+JOB_CONFIG = "job.yaml"
+_NOT_STARTED = datetime.max.replace(tzinfo=UTC)
+
+
 def list_jobs(output_dir: Path) -> list[JobRow]:
-    """Every job under ``output_dir`` that has a run manifest, newest first."""
+    """Every job under ``output_dir`` with a run manifest or a ``job.yaml``; jobs not
+    started yet first, then newest first."""
     if not output_dir.is_dir():
         return []
-    rows = [_job(path) for path in output_dir.iterdir() if (path / "manifest.json").is_file()]
-    return sorted(rows, key=lambda r: (r.started_at is not None, r.started_at), reverse=True)
+    rows = [
+        _job(path)
+        for path in output_dir.iterdir()
+        if (path / "manifest.json").is_file() or (path / JOB_CONFIG).is_file()
+    ]
+    return sorted(rows, key=lambda r: (r.started_at or _NOT_STARTED, r.job_id), reverse=True)
 
 
 def _job(job_dir: Path) -> JobRow:
+    has_config = (job_dir / JOB_CONFIG).is_file()
+    if not (job_dir / "manifest.json").is_file():
+        return JobRow(job_id=job_dir.name, has_config=has_config)
     try:
         manifest = RunManifest.model_validate_json((job_dir / "manifest.json").read_bytes())
         config = manifest.config
         store = ArtifactStore(job_dir.parent, config.data.input_dir, job_dir.name)
         stages = stage_range(config)
         mode = deid_mode(parse_modes(config))
+        in_flight = _in_flight(job_dir / "logs")
         files = [
-            _file(store, file_id, config.data.input_dir, stages, mode)
+            _file(store, file_id, config.data.input_dir, stages, mode).model_copy(
+                update={"in_flight": in_flight.get(file_id)}
+            )
             for file_id in manifest.input_hashes
         ]
     except (StoreError, ValidationError, OSError, ValueError) as exc:
-        return JobRow(job_id=job_dir.name, problem=type(exc).__name__)
+        return JobRow(job_id=job_dir.name, has_config=has_config, problem=type(exc).__name__)
     return JobRow(
         job_id=job_dir.name,
         started_at=manifest.started_at,
         finished_at=manifest.finished_at,
         files=sorted(files, key=lambda f: f.name),
+        has_config=has_config,
     )
+
+
+def _in_flight(log_dir: Path) -> dict[str, Stage]:
+    """Per file, a stage the newest run log shows started and not ended. Its events hold
+    IDs, stage names and counts only (hard rule 1)."""
+    logs = sorted(log_dir.glob("run-*.jsonl"))
+    if not logs:
+        return {}
+    started: dict[str, Stage] = {}
+    for line in logs[-1].read_text(encoding="utf-8").splitlines():
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:  # a line still being written
+            continue
+        if record.get("event") == "stage_start":
+            started[record["file_id"]] = Stage(record["stage"])
+        elif record.get("event") == "stage_end":
+            started.pop(record["file_id"], None)
+    return started
 
 
 def _file(

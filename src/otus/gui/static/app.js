@@ -22,15 +22,19 @@ function h(tag, props = {}, ...children) {
 }
 
 // ---------- pages ----------
-const pages = { jobs: $("jobs-page"), settings: $("settings-page") };
-function go(page) {
+const pages = { jobs: $("jobs-page"), new: $("new-page"), settings: $("settings-page") };
+function go(page, job = null) {
   for (const [name, el] of Object.entries(pages)) el.hidden = name !== page;
   document.querySelectorAll("[data-page]").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.page === page)));
   if (page === "jobs") loadJobs();
   if (page === "settings") loadSettings();
+  // The form keeps what was entered until it is saved or discarded; Edit on another
+  // job replaces it.
+  if (page === "new" && (!draftLoaded || (job !== null && job !== editing))) loadDraft(job);
 }
 document.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
+const showError = (reply) => { $("jobs-status").textContent = reply.error || ""; return reply; };
 
 // ---------- jobs ----------
 const STATE = { pending: "pending", incomplete: "incomplete", done: "done", failed: "failed" };
@@ -40,9 +44,10 @@ const REVIEW = {
 };
 const expanded = new Set();
 
-function fileRow(file) {
+function fileRow(file, running) {
   let state = STATE[file.state];
-  if (file.state === "incomplete" && file.stage) state += ` · next ${file.stage}`;
+  if (running && file.in_flight) state = `running ${file.in_flight}`;
+  else if (file.state === "incomplete" && file.stage) state += ` · next ${file.stage}`;
   if (file.state === "failed") state += ` · ${file.stage} ${file.error_code || ""}`.trimEnd();
   return h("li", { class: "file" },
     h("span", { class: "fname" }, file.name),
@@ -51,43 +56,191 @@ function fileRow(file) {
 }
 
 function jobCard(job) {
-  const open = expanded.has(job.job_id);
+  const open = expanded.has(job.job_dir);
   const counts = {};
   for (const f of job.files) counts[f.state] = (counts[f.state] || 0) + 1;
   const summary = job.problem
     ? `cannot be read (${job.problem})`
     : Object.entries(counts).map(([s, n]) => `${n} ${STATE[s]}`).join(" · ") || "no files";
   const when = job.started_at ? new Date(job.started_at).toLocaleString() : "";
-  const status = job.problem ? "" : job.finished_at ? "finished" : "not finished";
+  const status = job.running ? "running" : job.problem ? "" : !job.started_at ? "not started"
+    : job.finished_at ? "finished" : "not finished";
   const head = h("button", {
     type: "button", class: "jobhead", "aria-expanded": String(open),
-    onclick: () => { open ? expanded.delete(job.job_id) : expanded.add(job.job_id); loadJobs(); },
+    onclick: () => { open ? expanded.delete(job.job_dir) : expanded.add(job.job_dir); loadJobs(); },
   },
     h("span", { class: "name" }, job.job_id),
-    h("span", { class: "meta" }, status),
-    h("span", { class: "meta" }, when),
+    h("span", { class: "meta" }, [status, when].filter(Boolean).join(" · ")),
+    h("span", { class: "meta" }, `in ${job.output_dir}`),
     h("span", { class: "meta" }, summary));
   return h("div", { class: "job" }, head,
-    open && !job.problem ? h("ul", { class: "files" }, job.files.map(fileRow)) : null);
+    open && job.has_config ? jobActions(job) : null,
+    open && !job.problem ? h("ul", { class: "files" }, job.files.map((f) => fileRow(f, job.running))) : null);
+}
+
+// Check models, then Run (D42); Cancel while running; Rerun deidentification after a run.
+const MODELS = {
+  checking: "checking models…", downloading: "downloading models…", ready: "models ready",
+  missing: "models missing", download_failed: "download failed: it needs an internet connection",
+};
+const EXITS = { 0: "last run finished", 1: "last run finished; some files failed",
+  130: "last run was cancelled; Run resumes it", 2: "last run could not start" };
+
+function jobActions(job) {
+  const id = job.job_dir;  // jobs are named by their folder: IDs repeat across output folders
+  const act = (name, ...args) => async () => { showError(await call(name, id, ...args)); loadJobs(); };
+  const models = job.models ? job.models.state : null;
+  const busy = models === "checking" || models === "downloading";
+  const ready = models === "ready";
+  const btn = (label, onclick, enabled = true, ghost = true) =>
+    h("button", { type: "button", class: ghost ? "btn ghost" : "btn", disabled: !enabled, onclick }, label);
+  const buttons = job.running
+    ? [btn("Cancel", act("cancelJob"))]
+    : [
+      btn("Check models", act("checkModels"), !busy),
+      models === "missing" || models === "download_failed" ? btn("Download models", act("downloadModels"), !busy) : null,
+      btn(job.started_at ? "Run (resume)" : "Run", act("runJob", false), ready, false),
+      job.started_at ? btn("Rerun deidentification", act("runJob", true), ready) : null,
+      btn("Edit", () => go("new", id)),
+    ];
+  const notes = [models && MODELS[models], job.exit_code !== null && !job.running && EXITS[job.exit_code]]
+    .filter(Boolean).join(" · ");
+  const lines = [...(job.models && !busy ? job.models.lines : []), ...job.console];
+  return h("div", {},
+    h("div", { class: "actions" }, buttons, h("span", { class: "meta" }, notes)),
+    lines.length ? h("pre", { class: "meta lines" }, lines.join("\n")) : null);
 }
 
 async function loadJobs() {
   const reply = await call("jobs");
-  const box = $("jobs");
-  $("outdir").textContent = reply.output_dir || "";
-  if (reply.error) return box.replaceChildren(h("p", { class: "error" }, reply.error));
-  if (!reply.output_dir) {
-    return box.replaceChildren(h("p", { class: "muted" }, "Choose an output folder in Settings to see jobs."));
+  if (reply.jobs.some((j) => j.running || (j.models && ["checking", "downloading"].includes(j.models.state)))) {
+    pollSoon();
   }
-  if (!reply.jobs.length) return box.replaceChildren(h("p", { class: "muted" }, "No jobs in this folder yet."));
+  const box = $("jobs");
+  if (reply.error) return box.replaceChildren(h("p", { class: "error" }, reply.error));
+  if (!reply.jobs.length) {
+    return box.replaceChildren(h("p", { class: "muted" }, reply.output_dirs.length
+      ? "No jobs yet. Create one under New job." : "No jobs yet. Create one under New job, or set a default output folder in Settings."));
+  }
   box.replaceChildren(...reply.jobs.map(jobCard));
 }
 setInterval(() => { if (!pages.jobs.hidden) loadJobs(); }, 5000);
+let pollTimer = null;
+function pollSoon() {  // faster refresh while something runs
+  if (pollTimer) return;
+  pollTimer = setTimeout(() => { pollTimer = null; if (!pages.jobs.hidden) loadJobs(); }, 1500);
+}
+
+// ---------- new job / edit (D41) ----------
+let picked = null;  // {folder} or {files}
+let editing = null;  // the job's folder when editing an existing job
+let draftLoaded = false;
+const ACTIONS = ["redact", "flag", "ignore"];
+const today = () => new Date().toISOString().slice(0, 10);
+const safeName = (name) => name.replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^\.+/, "") || "job";
+const baseName = (path) => path.split("/").filter(Boolean).pop() || "";
+
+function showPicked() {
+  if (!picked) return ($("inputs").textContent = "nothing chosen");
+  $("inputs").textContent = picked.folder ? picked.folder
+    : picked.files.length === 1 ? picked.files[0] : `${picked.files.length} files in ${picked.files[0].replace(/\/[^/]*$/, "")}`;
+}
+
+function setPicked(value, name) {
+  picked = value;
+  showPicked();
+  $("job-id").value = `${safeName(name.replace(/\.[^.]*$/, ""))}-${today()}`;
+}
+
+$("pick-folder").addEventListener("click", async () => {
+  const { path } = await call("pickFolder", "Choose a folder of interview audio");
+  if (path) setPicked({ folder: path }, baseName(path));
+});
+$("pick-output").addEventListener("click", async () => {
+  const { path } = await call("pickFolder", "Choose the output folder for this job");
+  if (path) $("job-output").value = path;
+});
+$("pick-files").addEventListener("click", async () => {
+  const { paths } = await call("pickFiles", "Choose interview audio files");
+  if (paths.length) setPicked({ files: paths }, baseName(paths[0]));
+});
+
+function entityRow(entity = { name: "", tag: "", description: "", action: "redact", ner_labels: [] }) {
+  const input = (cls, value, label) => h("input", { class: cls, type: "text", value: value || "", "aria-label": label, placeholder: label, spellcheck: "false" });
+  const select = h("select", { class: "action", "aria-label": "Action" },
+    ACTIONS.map((a) => h("option", { value: a, selected: a === (entity.action || "redact") }, a)));
+  const row = h("div", { class: "entity" },
+    input("name", entity.name, "Name, e.g. PERSON"),
+    input("tag", entity.tag, "Tag, e.g. [PERSON_{n}]"),
+    select,
+    h("button", { type: "button", class: "btn ghost", onclick: () => row.remove() }, "Remove"),
+    h("textarea", { class: "description wide", rows: "2", "aria-label": "Description", placeholder: "Description (what the LLM is told to find)" }, entity.description || ""),
+    h("details", { class: "wide" }, h("summary", {}, "Advanced: NER labels"),
+      input("ner", (entity.ner_labels || []).join(", "), "NER labels, comma separated")));
+  return row;
+}
+$("add-entity").addEventListener("click", () => $("entities").append(entityRow()));
+
+function readEntities() {
+  return [...document.querySelectorAll("#entities .entity")].map((row) => {
+    const v = (cls) => row.querySelector(`.${cls}`).value.trim();
+    return {
+      name: v("name"), tag: v("tag"), description: v("description"), action: v("action"),
+      ner_labels: v("ner").split(",").map((s) => s.trim()).filter(Boolean),
+    };
+  });
+}
+
+async function loadDraft(jobDir) {
+  editing = jobDir;
+  draftLoaded = true;
+  const draft = await call("jobDraft", jobDir || "");
+  $("job-status").textContent = draft.error || "";
+  if (draft.error) return (draftLoaded = false);
+  $("job-form-title").textContent = jobDir ? `Edit job ${draft.job_id}` : "New job";
+  $("job-save").textContent = jobDir ? "Save" : "Create job";
+  $("inputs-field").hidden = Boolean(jobDir);
+  $("job-id").value = draft.job_id || "";
+  $("job-id").disabled = Boolean(jobDir);
+  $("job-output").value = draft.output_dir || "";
+  $("job-output").disabled = Boolean(jobDir);
+  $("pick-output").hidden = Boolean(jobDir);
+  if (!jobDir) { picked = null; showPicked(); }
+  for (const [id, value] of [["stage-start", draft.start], ["stage-end", draft.end]]) {
+    $(id).replaceChildren(...draft.all_stages.map((s) => h("option", { value: s, selected: s === value }, s)));
+  }
+  $("modes").replaceChildren(...draft.all_modes.map((m) => h("label", {},
+    h("input", { type: "checkbox", value: m, checked: draft.modes.includes(m) }), ` ${m}`)));
+  $("entities").replaceChildren(...draft.entity_types.map(entityRow));
+  $("advanced").value = draft.advanced;
+}
+
+$("job-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = {
+    edit: editing,
+    job_id: $("job-id").value.trim(),
+    output_dir: $("job-output").value.trim(),
+    inputs: picked,
+    start: $("stage-start").value,
+    end: $("stage-end").value,
+    modes: [...document.querySelectorAll("#modes input:checked")].map((c) => c.value),
+    entity_types: readEntities(),
+    advanced: $("advanced").value,
+  };
+  const reply = await call("saveJob", JSON.stringify(form));
+  $("job-status").textContent = reply.error || "";
+  if (reply.error) return;
+  draftLoaded = false;
+  expanded.add(reply.job);
+  go("jobs");
+});
+$("job-cancel").addEventListener("click", () => { draftLoaded = false; go("jobs"); });
 
 // ---------- settings ----------
 // [key, label, picker]: keys under "host." edit the first GPU host.
 const FIELDS = [
-  ["output_dir", "Output folder (on the shared file system)", "folder"],
+  ["output_dir", "Default output folder for new jobs (on the shared file system)", "folder"],
   ["base_config", "Base job config", "file"],
   ["local.cache_dir", "Model cache on this workstation", "folder"],
   ["host.name", "GPU host: name", null],

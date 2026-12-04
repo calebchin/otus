@@ -14,6 +14,7 @@
   <div class="logo">otus</div>
   <nav class="pill" aria-label="Pages">
     <button type="button" data-page="jobs" aria-pressed="true">Jobs</button>
+    <button type="button" data-page="new" aria-pressed="false">New job</button>
     <button type="button" data-page="settings" aria-pressed="false">Settings</button>
   </nav>
 </header>
@@ -22,10 +23,64 @@
   <div class="card">
     <div class="row between">
       <h2>Jobs</h2>
-      <span class="meta" id="outdir"></span>
     </div>
+    <p class="error" id="jobs-status" role="status"></p>
     <div id="jobs" aria-live="polite"></div>
   </div>
+</main>
+
+<main id="new-page" class="page" hidden>
+  <form class="card" id="job-form">
+    <h2 id="job-form-title">New job</h2>
+    <div class="field" id="inputs-field">
+      <span class="label">Audio</span>
+      <div class="row">
+        <button type="button" class="btn ghost" id="pick-folder">Choose folder…</button>
+        <button type="button" class="btn ghost" id="pick-files">Choose files…</button>
+        <span class="meta" id="inputs"></span>
+      </div>
+    </div>
+    <div class="field">
+      <label for="job-id">Job ID (the job's folder name)</label>
+      <input id="job-id" type="text" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="job-output">Output folder (on the shared file system; the job's folder goes inside it)</label>
+      <div class="row">
+        <input id="job-output" type="text" spellcheck="false">
+        <button type="button" class="btn ghost" id="pick-output">Browse…</button>
+      </div>
+    </div>
+    <fieldset class="field">
+      <legend>Transcripts</legend>
+      <div class="row" id="modes"></div>
+    </fieldset>
+    <fieldset class="field">
+      <legend>Stages to run</legend>
+      <div class="row">
+        <label for="stage-start">From</label> <select id="stage-start"></select>
+        <label for="stage-end">to</label> <select id="stage-end"></select>
+      </div>
+    </fieldset>
+    <div class="field">
+      <span class="label">Runs on</span>
+      <span class="meta">This machine</span>
+    </div>
+    <fieldset class="field">
+      <legend>Entity types</legend>
+      <div id="entities"></div>
+      <button type="button" class="btn ghost" id="add-entity">Add entity type</button>
+    </fieldset>
+    <details class="field">
+      <summary>Advanced: the rest of the job config (YAML)</summary>
+      <textarea id="advanced" rows="14" spellcheck="false"></textarea>
+    </details>
+    <div class="row">
+      <button type="submit" class="btn" id="job-save">Create job</button>
+      <button type="button" class="btn ghost" id="job-cancel">Discard</button>
+    </div>
+    <pre class="error" id="job-status" role="status"></pre>
+  </form>
 </main>
 
 <main id="settings-page" class="page" hidden>

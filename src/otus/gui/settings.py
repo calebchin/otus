@@ -4,7 +4,8 @@ Both are YAML on the lab workstation and need no sudo:
 
 - site file: ``$OTUS_SITE_CONFIG``, else ``$XDG_CONFIG_HOME/otus/site.yaml``
   (``~/.config/otus/site.yaml`` when ``XDG_CONFIG_HOME`` is unset);
-- user file: ``gui.yaml`` in the same default folder. The settings page edits only this.
+- user file: ``gui.yaml`` in the same default folder. The settings page edits only this,
+  and the GUI adds each new job's output folder to its ``output_dirs``.
 
 User values override site values key by key (sections merge; the ``hosts`` list is
 replaced whole). ``$VAR`` and ``~`` in paths are expanded here, on the lab workstation,
@@ -70,7 +71,11 @@ class GuiSettings(_Model):
     """The effective GUI settings."""
 
     output_dir: Path | None = None
-    """Where jobs live; must be on the shared file system for GPU-host runs."""
+    """The default output folder for new jobs; each job may choose another. Must be on
+    the shared file system for GPU-host runs."""
+    output_dirs: list[Path] = []
+    """Other output folders jobs were created in, remembered so the jobs list finds
+    them. Written by the GUI, not the settings page."""
     base_config: Path | None = None
     """The job config new jobs start from."""
     local: Machine = Machine()
@@ -80,6 +85,11 @@ class GuiSettings(_Model):
     @classmethod
     def _absolute(cls, value: Any) -> Any:
         return _absolute_path(value)
+
+    @field_validator("output_dirs", mode="before")
+    @classmethod
+    def _all_absolute(cls, value: Any) -> Any:
+        return [_absolute_path(v) for v in value] if isinstance(value, list) else value
 
 
 def _absolute_path(value: Any) -> Any:
@@ -169,3 +179,11 @@ def save_user_settings(path: Path, site: Path, user_raw: dict[str, Any]) -> GuiS
     with atomic_writer(path) as f:
         yaml.safe_dump(user_raw, f, sort_keys=False)
     return effective
+
+
+def remember_output_dir(path: Path, site: Path, folder: Path) -> None:
+    """Add ``folder`` to the user file's remembered output folders."""
+    raw = read_raw(path)
+    save_user_settings(
+        path, site, {**raw, "output_dirs": [*raw.get("output_dirs", []), str(folder)]}
+    )

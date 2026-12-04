@@ -238,9 +238,9 @@ def test_api_answers_settings_and_jobs(stub_job: StubJob, tmp_path: Path) -> Non
     assert {j["job_id"] for j in api.jobs()["jobs"]} == {"done", "partial"}
     assert api.save_settings({"output_dir": "nope"})["error"].startswith("output_dir")
     assert "effective" in api.save_settings({"output_dir": str(tmp_path / "elsewhere")})
-    assert api.jobs() == {"output_dir": str(tmp_path / "elsewhere"), "jobs": []}
+    assert api.jobs() == {"output_dirs": [str(tmp_path / "elsewhere")], "jobs": []}
     assert GuiApi(tmp_path / "a.yaml", tmp_path / "b.yaml").jobs() == {
-        "output_dir": None,
+        "output_dirs": [],
         "jobs": [],
     }
 
@@ -261,7 +261,7 @@ def test_window_start_up_opens_no_socket_and_guards_the_process(
 
     assert gui_app.main(stub_window) == 0
     assert seen["url"] == (STATIC / "index.html").as_uri() and seen["url"].startswith("file://")
-    assert seen["jobs"] == {"output_dir": None, "jobs": []}
+    assert seen["jobs"] == {"output_dirs": [], "jobs": []}
     tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         with pytest.raises(gui_app.NetworkBlockedError):
@@ -292,7 +292,7 @@ def test_library_never_imports_the_gui_or_qt() -> None:
         "root = pathlib.Path(otus.__file__).parent\n"
         "for f in root.rglob('*.py'):\n"
         "    parts = f.relative_to(root.parent).with_suffix('').parts\n"
-        "    if parts[1:2] != ('gui',) and 'vllm_server' not in parts:\n"
+        "    if parts[1:2] != ('gui',) and not {'vllm_server', '__main__'} & set(parts):\n"
         "        importlib.import_module('.'.join(p for p in parts if p != '__init__'))\n"
         "print(sorted(n for n in sys.modules if n.startswith(('otus.gui', 'PyQt6'))))"
     )

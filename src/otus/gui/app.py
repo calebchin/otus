@@ -10,6 +10,7 @@ needs no display.
 from __future__ import annotations
 
 import json
+import signal
 import socket
 import sys
 from collections.abc import Callable
@@ -76,6 +77,10 @@ def main(open_window: OpenWindow | None = None) -> int:
     """Run the GUI until its window closes; returns the exit code. ``open_window`` is
     replaced in tests by a stub that needs no display."""
     install_network_guard()
+    # Runs inherit an ignored SIGINT (e.g. when the window was started with `&` from a
+    # script), which would make Cancel do nothing; the default also lets Ctrl-C in the
+    # terminal close the window.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     api = GuiApi(site_settings_path(), user_settings_path())
     return (open_window or _open_qt_window)(api, page_url())
 
@@ -89,13 +94,21 @@ def _answer(call: Callable[[], Any]) -> str:
         return json.dumps({"error": f"unexpected error ({type(exc).__name__})"})
 
 
+_ENDED = {
+    0: "finished",
+    1: "finished; some files failed",
+    130: "was cancelled",
+    2: "could not start",
+}
+
+
 def _open_qt_window(api: GuiApi, url: str) -> int:
     from PyQt6 import sip
-    from PyQt6.QtCore import QCoreApplication, QObject, QUrl, pyqtSlot
+    from PyQt6.QtCore import QCoreApplication, QObject, QTimer, QUrl, pyqtSlot
     from PyQt6.QtWebChannel import QWebChannel
     from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
     from PyQt6.QtWebEngineWidgets import QWebEngineView
-    from PyQt6.QtWidgets import QApplication, QFileDialog
+    from PyQt6.QtWidgets import QApplication, QFileDialog, QStyle, QSystemTrayIcon
 
     # A program name only: Qt WebEngine aborts on an empty list, and Qt must not see
     # otus' own command-line arguments.
@@ -120,6 +133,37 @@ def _open_qt_window(api: GuiApi, url: str) -> int:
             return _answer(api.jobs)
 
         @pyqtSlot(str, result="QString")
+        def jobDraft(self, job_id: str) -> str:
+            return _answer(lambda: api.job_draft(job_id or None))
+
+        @pyqtSlot(str, result="QString")
+        def saveJob(self, data: str) -> str:
+            return _answer(lambda: api.save_job(json.loads(data)))
+
+        @pyqtSlot(str, result="QString")
+        def checkModels(self, job_id: str) -> str:
+            return _answer(lambda: api.check_models(job_id))
+
+        @pyqtSlot(str, result="QString")
+        def downloadModels(self, job_id: str) -> str:
+            return _answer(lambda: api.download_models(job_id))
+
+        @pyqtSlot(str, bool, result="QString")
+        def runJob(self, job_id: str, rerun_deid: bool) -> str:
+            return _answer(lambda: api.run(job_id, rerun_deid))
+
+        @pyqtSlot(str, result="QString")
+        def cancelJob(self, job_id: str) -> str:
+            return _answer(lambda: api.cancel(job_id))
+
+        @pyqtSlot(str, result="QString")
+        def pickFiles(self, title: str) -> str:
+            paths, _ = QFileDialog.getOpenFileNames(
+                view, title, "", "Audio (*.wav *.m4a *.mp3);;All files (*)"
+            )
+            return json.dumps({"paths": paths})
+
+        @pyqtSlot(str, result="QString")
         def pickFolder(self, title: str) -> str:
             return json.dumps({"path": QFileDialog.getExistingDirectory(view, title) or None})
 
@@ -137,6 +181,22 @@ def _open_qt_window(api: GuiApi, url: str) -> int:
     view.resize(1100, 800)
     view.load(QUrl(url))
     view.show()
+
+    # A desktop notification when a run started here ends (job IDs only).
+    tray = QSystemTrayIcon(app.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))  # type: ignore[attr-defined]
+    if QSystemTrayIcon.isSystemTrayAvailable():
+        tray.show()
+
+    def notify() -> None:
+        for run in api.finished():
+            text = f"Job {run['job_id']} {_ENDED.get(run['exit_code'], 'stopped with an error')}"
+            if tray.isVisible():
+                tray.showMessage("otus", text)
+            QApplication.alert(view)
+
+    timer = QTimer()
+    timer.timeout.connect(notify)
+    timer.start(2000)
     code: int = app.exec()
     for obj in (view, page, profile):  # the page must go before its profile
         sip.delete(obj)

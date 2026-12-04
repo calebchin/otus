@@ -41,3 +41,18 @@ button { font: inherit; cursor: pointer; border: 0; }
 .field .row { flex-wrap: nowrap; }
 .field h3 { margin: 8px 0 0; font-size: 14px; }
 [hidden] { display: none !important; }
+fieldset.field { border: 0; padding: 0; margin: 0 0 14px; }
+legend, .field .label, .field summary { font-size: 14px; font-weight: 500; padding: 0; margin-bottom: 4px; }
+.field summary { cursor: pointer; }
+.field select, .field textarea, .entity textarea, .entity select { font: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; width: 100%; }
+.field textarea { font-family: var(--mono); }
+.field .row.wrap { flex-wrap: wrap; }
+.entity { display: grid; grid-template-columns: 1fr 1fr 8em auto; gap: 6px; padding: 10px 0; border-top: 1px dashed var(--line); }
+.entity .wide { grid-column: 1 / -1; }
+.entity details summary { font-size: 13px; color: var(--muted); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 0 0 12px; }
+.lines { margin: 0 0 12px; white-space: pre-wrap; }
+pre.error { white-space: pre-wrap; font-family: var(--sans); margin: 8px 0 0; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.entity textarea { font-family: var(--sans); }
+.entity details input { width: 100%; }
