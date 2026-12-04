@@ -84,15 +84,16 @@ def save_review(store: ArtifactStore, layer: RedactionLayer, deid: DeidConfig) -
     if layer.review_state is not ReviewState.SIGNED_OFF:
         return
     ref = layer.transcript
-    folder = _export_folder(store, ref.file_id, ref.mode)
+    folder = export_folder(store, ref.file_id, ref.mode)
     transcript = store.read(ref.file_id, Stage.ASSIGN_SPEAKERS, Transcript, ref.mode.value)
     clean = render_reviewed_clean(transcript, layer, deid.entity_types, deid.redaction_threshold)
     store.write_export(folder, f"{ref.mode.value}.reviewed.clean.txt", clean)
     store.write_export(folder, f"{ref.mode.value}.review.json", layer.model_dump_json(indent=2))
 
 
-def _export_folder(store: ArtifactStore, file_id: str, mode: TranscriptMode) -> str:
-    """The file's export folder, found by its redaction export and file ID suffix."""
+def export_folder(store: ArtifactStore, file_id: str, mode: TranscriptMode) -> str:
+    """The file's export folder, relative to the transcripts folder, found by its
+    redaction export and file ID suffix."""
     found = [
         p.parent
         for p in store.transcripts_dir.rglob(f"{mode.value}.redactions.json")

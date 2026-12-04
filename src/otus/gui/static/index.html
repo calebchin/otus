@@ -83,6 +83,47 @@
   </form>
 </main>
 
+<main id="review-page" class="review" hidden>
+  <div class="rhead">
+    <div class="row">
+      <button type="button" class="btn ghost" id="review-back">← Jobs</button>
+      <h1 id="review-title"></h1>
+      <span class="chip" id="review-state"></span>
+    </div>
+    <div class="toggle" role="group" aria-label="View">
+      <button type="button" data-view="raw" aria-pressed="true">Raw</button>
+      <button type="button" data-view="redacted" aria-pressed="false">Redacted</button>
+    </div>
+  </div>
+  <div class="stale" id="review-stale" hidden>
+    PHI detection has changed since this review started, so its spans may no longer match.
+    <button type="button" class="btn" id="review-restart">Start the review over</button>
+    <span class="meta">The current review is kept as a dated copy beside it.</span>
+  </div>
+  <article class="paper">
+    <div class="legend" id="legend"></div>
+    <div id="transcript"></div>
+  </article>
+  <aside class="aside">
+    <section class="card stats" id="stats"></section>
+    <section class="card detail" id="detail"></section>
+    <section class="card">
+      <div class="row between">
+        <h2>Redactions</h2>
+        <label class="muted">Sort <select id="sort">
+          <option value="order">Transcript order</option>
+          <option value="conf">Confidence</option>
+        </select></label>
+      </div>
+      <div class="list" id="list"></div>
+      <p class="hint"><span><span class="kbd">↑</span> <span class="kbd">↓</span> move</span><span><span class="kbd">A</span> approve</span><span><span class="kbd">R</span> reject</span><span>Select text to add</span></p>
+    </section>
+    <div class="row" id="signoff-row"></div>
+    <p class="error" id="review-status" role="status"></p>
+  </aside>
+</main>
+<div class="pop" id="pop" hidden></div>
+
 <main id="settings-page" class="page" hidden>
   <form class="card" id="settings-form">
     <h2>Settings</h2>

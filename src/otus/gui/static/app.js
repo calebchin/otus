@@ -22,7 +22,7 @@ function h(tag, props = {}, ...children) {
 }
 
 // ---------- pages ----------
-const pages = { jobs: $("jobs-page"), new: $("new-page"), settings: $("settings-page") };
+const pages = { jobs: $("jobs-page"), new: $("new-page"), settings: $("settings-page"), review: $("review-page") };
 function go(page, job = null) {
   for (const [name, el] of Object.entries(pages)) el.hidden = name !== page;
   document.querySelectorAll("[data-page]").forEach((b) =>
@@ -44,7 +44,7 @@ const REVIEW = {
 };
 const expanded = new Set();
 
-function fileRow(file, running) {
+function fileRow(job, file, running) {
   let state = STATE[file.state];
   if (running && file.in_flight) state = `running ${file.in_flight}`;
   else if (file.state === "incomplete" && file.stage) state += ` · next ${file.stage}`;
@@ -52,7 +52,10 @@ function fileRow(file, running) {
   return h("li", { class: "file" },
     h("span", { class: "fname" }, file.name),
     h("span", { class: `chip ${file.state}` }, state),
-    h("span", { class: `chip ${file.review || "none"}` }, file.review ? REVIEW[file.review] : ""));
+    h("span", { class: `chip ${file.review || "none"}` }, file.review ? REVIEW[file.review] : ""),
+    file.review && !running
+      ? h("button", { type: "button", class: "btn ghost", onclick: () => openReview(job.job_dir, file) }, "Review")
+      : h("span"));
 }
 
 function jobCard(job) {
@@ -75,7 +78,7 @@ function jobCard(job) {
     h("span", { class: "meta" }, summary));
   return h("div", { class: "job" }, head,
     open && job.has_config ? jobActions(job) : null,
-    open && !job.problem ? h("ul", { class: "files" }, job.files.map((f) => fileRow(f, job.running))) : null);
+    open && !job.problem ? h("ul", { class: "files" }, job.files.map((f) => fileRow(job, f, job.running))) : null);
 }
 
 // Check models, then Run (D42); Cancel while running; Rerun deidentification after a run.
@@ -236,6 +239,227 @@ $("job-form").addEventListener("submit", async (event) => {
   go("jobs");
 });
 $("job-cancel").addEventListener("click", () => { draftLoaded = false; go("jobs"); });
+
+// ---------- review (P4-04) ----------
+// The transcript's text arrives in Python's answer and is shown as text nodes only; it is
+// never logged or sent anywhere else. Offsets are into the canonical text: each line
+// gives its own start.
+const R = { job: null, file: null, view: null, mode: "raw", sort: "order", sel: 0 };
+const SPAN_STATE = { proposed: "", approved: "approved", rejected: "rejected", manual: "manual" };
+
+async function openReview(job, file) {
+  Object.assign(R, { job, file, sel: 0, mode: "raw" });
+  $("review-title").textContent = file.name;
+  R.view = null;
+  go("review");
+  showReview(await call("review", job, file.file_id));
+}
+$("review-back").addEventListener("click", () => go("jobs"));
+
+function showReview(reply) {
+  $("review-status").textContent = reply.error || "";
+  if (reply.error) return;
+  R.view = reply;
+  renderReview();
+}
+
+async function act(action) {
+  const keep = listed()[R.sel];
+  showReview(await call("reviewAction", R.job, R.file.file_id, JSON.stringify(action)));
+  if (keep) R.sel = Math.max(0, listed().findIndex((s) => s.id === keep.id));
+  renderReview();
+}
+
+const textOf = (s) => {
+  const line = R.view.lines.find((l) => l.start <= s.start && s.start <= l.start + l.text.length);
+  return line ? line.text.slice(s.start - line.start, s.end - line.start) : "";
+};
+const number = new Map();  // span id -> its number in transcript order (detector spans)
+const listed = () => R.view.spans.slice().sort((a, b) =>
+  R.sort === "conf" ? b.confidence - a.confidence || a.start - b.start : a.start - b.start);
+const signed = () => R.view.state === "signed_off";
+
+function renderReview() {
+  const v = R.view;
+  if (!v) return;
+  const items = listed();
+  R.sel = Math.max(0, Math.min(R.sel, items.length - 1));
+  number.clear();
+  v.spans.filter((s) => !s.manual).forEach((s, i) => number.set(s.id, i + 1));
+  $("review-state").className = `chip ${v.state}`;
+  $("review-state").textContent = REVIEW[v.state];
+  $("review-stale").hidden = !v.stale;
+  document.querySelectorAll("[data-view]").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.view === R.mode)));
+  const stat = (n, label) => h("div", {}, h("b", {}, String(n)), h("span", {}, label));
+  const detector = v.spans.filter((s) => !s.manual);
+  $("stats").replaceChildren(
+    stat(detector.filter((s) => !s.flagged).length, "proposed"),
+    stat(detector.filter((s) => s.flagged).length, "flagged"),
+    stat(v.spans.filter((s) => s.manual && s.status !== "rejected").length, "added"));
+  renderDetail(items[R.sel]);
+  $("list").replaceChildren(...items.map((s, i) => h("button", {
+    type: "button", class: `item ${SPAN_STATE[s.status]} ${i === R.sel ? "on" : ""}`,
+    onclick: () => { R.sel = i; renderReview(); },
+  },
+    h("span", { class: "n" }, s.manual ? "+" : String(number.get(s.id))),
+    h("span", {}, textOf(s), " ", h("span", { class: "meta" }, s.entity_type)),
+    h("span", { class: "s" }, s.status === "proposed" ? s.confidence.toFixed(2) : s.status))));
+  $("list").querySelector(".on")?.scrollIntoView({ block: "nearest" });
+  renderSignoff();
+  renderTranscript(items[R.sel]);
+}
+
+function renderDetail(s) {
+  const box = $("detail");
+  if (!s) {
+    return box.replaceChildren(h("h2", {}, "Selected"),
+      h("p", { class: "muted" }, "Nothing proposed. Select words in the transcript to add a redaction."));
+  }
+  const off = signed();
+  const btn = (label, action, primary = false) =>
+    h("button", { type: "button", class: primary ? "btn" : "btn ghost", disabled: off, onclick: () => act(action) }, label);
+  const toggle = (status) => ({ kind: "decide", spans: [s.id], status: s.status === status ? "proposed" : status });
+  const retype = h("select", {
+    "aria-label": "Entity type", disabled: off,
+    onchange: (e) => act({ kind: "retype", span: s.id, entity_type: e.target.value }),
+  }, R.view.entity_types.map((t) => h("option", { value: t, selected: t === s.entity_type }, t)));
+  const bar = h("i");
+  bar.style.width = `${s.confidence * 100}%`;
+  const title = s.manual ? "Added by you" : `${s.flagged ? "Flagged" : "Proposed"} #${number.get(s.id)}`;
+  box.replaceChildren(
+    h("h2", {}, title),
+    h("div", { class: "row" }, retype, h("span", { class: "meta" }, s.tag)),
+    h("div", { class: "q" }, `“${textOf(s)}”`),
+    s.manual ? null : h("div", { class: "meta" }, `confidence ${s.confidence.toFixed(2)} · ${s.status}`),
+    s.manual ? null : h("div", { class: "conf" }, bar),
+    h("div", { class: "row" }, s.manual
+      ? [btn(s.status === "rejected" ? "Removed" : "Remove", { kind: "decide", spans: [s.id], status: "rejected" })]
+      : [btn(s.status === "approved" ? "Approved ✓" : "Approve", toggle("approved"), true),
+        btn(s.status === "rejected" ? "Rejected ✓" : "Reject", toggle("rejected"))]),
+    s.manual ? null : h("div", { class: "row tagrow" },
+      h("span", { class: "meta" }, `All ${s.tag}:`),
+      btn("Approve all", { kind: "tag", tag: s.tag, status: "approved" }),
+      btn("Reject all", { kind: "tag", tag: s.tag, status: "rejected" })));
+}
+
+function renderSignoff() {
+  const v = R.view;
+  const row = $("signoff-row");
+  if (signed()) {
+    return row.replaceChildren(
+      h("button", { type: "button", class: "btn", onclick: async () => {
+        $("review-status").textContent = (await call("openExport", R.job, R.file.file_id)).error || "";
+      } }, "Open export folder"),
+      h("button", { type: "button", class: "btn ghost", onclick: () => act({ kind: "reopen" }) }, "Reopen"));
+  }
+  row.replaceChildren(h("button", {
+    type: "button", class: "btn", disabled: v.state !== "complete", onclick: () => act({ kind: "sign_off" }),
+  }, "Sign off transcript"));
+}
+
+// Spans drawn in the text: live ones, and rejected ones no live span overlaps.
+function drawn() {
+  const live = R.view.spans.filter((s) => s.status !== "rejected");
+  const dead = R.view.spans.filter((s) => s.status === "rejected" && !live.some((l) => l.start < s.end && s.start < l.end));
+  return [...live, ...dead].sort((a, b) => a.start - b.start);
+}
+
+function renderTranscript(active) {
+  const spans = drawn();
+  const asTags = R.mode === "redacted";
+  $("transcript").replaceChildren(...R.view.lines.map((line, i) => {
+    const end = line.start + line.text.length;
+    const parts = [];
+    let pos = line.start;
+    for (const s of spans) {
+      const a = Math.max(s.start, line.start), b = Math.min(s.end, end);
+      if (a >= b || a < pos) continue;
+      parts.push(line.text.slice(pos - line.start, a - line.start));
+      const tag = asTags && s.redacts;
+      const cls = ["sp", s.flagged && "flag", s.manual && "manual", SPAN_STATE[s.status], tag && "tag", s === active && "active"];
+      parts.push(h("mark", { class: cls.filter(Boolean).join(" "), onclick: () => { R.sel = listed().indexOf(s); renderReview(); } },
+        tag ? s.tag : line.text.slice(a - line.start, b - line.start),
+        s.manual ? null : h("sup", {}, String(number.get(s.id)))));
+      pos = b;
+    }
+    parts.push(line.text.slice(pos - line.start));
+    return h("div", { class: "turn" }, h("div", { class: "spk" }, line.speaker),
+      h("div", { class: "ttext", "data-line": String(i) }, parts));
+  }));
+  $("legend").replaceChildren(...[["a", "Proposed"], ["f", "Flagged edge case"], ["m", "Added by you"], ["r", "Rejected"]]
+    .map(([c, label]) => h("span", { class: c }, label)),
+  h("span", {}, asTags ? "Redacted as the signed-off export would be" : "Select words to add a redaction"));
+  $("transcript").querySelector("mark.active")?.scrollIntoView({ block: "nearest" });
+}
+
+document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => { R.mode = b.dataset.view; renderReview(); }));
+$("sort").addEventListener("change", (e) => {
+  const cur = listed()[R.sel];
+  R.sort = e.target.value;
+  R.sel = Math.max(0, listed().indexOf(cur));
+  renderReview();
+});
+$("review-restart").addEventListener("click", () => act({ kind: "restart" }));
+
+document.addEventListener("keydown", (e) => {
+  if (pages.review.hidden || !R.view || ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+  const s = listed()[R.sel];
+  if (e.key === "ArrowDown" || e.key === "j") R.sel++;
+  else if (e.key === "ArrowUp" || e.key === "k") R.sel = Math.max(0, R.sel - 1);
+  else if ((e.key === "a" || e.key === "r") && s && !s.manual && !signed()) {
+    const status = e.key === "a" ? "approved" : "rejected";
+    R.sel++;  // like the mockup: decide, then move on
+    return act({ kind: "decide", spans: [s.id], status: s.status === status ? "proposed" : status });
+  } else return;
+  e.preventDefault();
+  renderReview();
+});
+
+// Select text -> pick a type. Over a live span this approves it with that type (D33).
+function offsetIn(root, node, off) {
+  // shortcut: selections ending on an element boundary are ignored; handle if users hit it.
+  if (node.nodeType !== Node.TEXT_NODE) return null;
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let n = 0;
+  while (walk.nextNode()) {
+    const inSup = Boolean(walk.currentNode.parentElement.closest("sup"));
+    if (walk.currentNode === node) return n + (inSup ? 0 : off);
+    if (!inSup) n += walk.currentNode.length;
+  }
+  return null;
+}
+const pop = $("pop");
+pop.addEventListener("mousedown", (e) => e.preventDefault());  // keep the selection
+let pending = null;
+document.addEventListener("mouseup", (e) => {
+  if (pop.contains(e.target)) return;
+  pop.hidden = true;
+  pending = null;
+  const sel = getSelection();
+  if (pages.review.hidden || !R.view || R.mode !== "raw" || signed() || sel.isCollapsed) return;
+  const range = sel.getRangeAt(0);
+  const root = range.startContainer.parentElement?.closest(".ttext");
+  if (!root || !root.contains(range.endContainer)) return;
+  const line = R.view.lines[Number(root.dataset.line)];
+  let a = offsetIn(root, range.startContainer, range.startOffset);
+  let b = offsetIn(root, range.endContainer, range.endOffset);
+  if (a === null || b === null) return;
+  while (a < b && /\s/.test(line.text[a])) a++;
+  while (b > a && /[\s.,;:!?]/.test(line.text[b - 1])) b--;
+  if (a >= b) return;
+  pending = { start: line.start + a, end: line.start + b };
+  pop.replaceChildren(...R.view.entity_types.map((t) => h("button", { type: "button", onclick: () => {
+    const { start, end } = pending;
+    pop.hidden = true;
+    getSelection().removeAllRanges();
+    act({ kind: "add", start, end, entity_type: t });
+  } }, t)));
+  const rect = range.getBoundingClientRect();
+  pop.hidden = false;
+  pop.style.left = `${Math.max(8, Math.min(rect.left + scrollX, innerWidth - 330))}px`;
+  pop.style.top = `${rect.bottom + scrollY + 8}px`;
+});
 
 // ---------- settings ----------
 // [key, label, picker]: keys under "host." edit the first GPU host.

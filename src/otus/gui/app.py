@@ -105,6 +105,7 @@ _ENDED = {
 def _open_qt_window(api: GuiApi, url: str) -> int:
     from PyQt6 import sip
     from PyQt6.QtCore import QCoreApplication, QObject, QTimer, QUrl, pyqtSlot
+    from PyQt6.QtGui import QDesktopServices
     from PyQt6.QtWebChannel import QWebChannel
     from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
     from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -155,6 +156,24 @@ def _open_qt_window(api: GuiApi, url: str) -> int:
         @pyqtSlot(str, result="QString")
         def cancelJob(self, job_id: str) -> str:
             return _answer(lambda: api.cancel(job_id))
+
+        @pyqtSlot(str, str, result="QString")
+        def review(self, job: str, file_id: str) -> str:
+            return _answer(lambda: api.review(job, file_id))
+
+        @pyqtSlot(str, str, str, result="QString")
+        def reviewAction(self, job: str, file_id: str, data: str) -> str:
+            return _answer(lambda: api.review_action(job, file_id, json.loads(data)))
+
+        @pyqtSlot(str, str, result="QString")
+        def openExport(self, job: str, file_id: str) -> str:
+            def open_folder() -> dict[str, Any]:
+                reply = api.export_folder(job, file_id)
+                if "path" in reply:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(reply["path"]))
+                return reply
+
+            return _answer(open_folder)
 
         @pyqtSlot(str, result="QString")
         def pickFiles(self, title: str) -> str:

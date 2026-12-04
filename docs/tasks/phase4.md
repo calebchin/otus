@@ -142,6 +142,14 @@ None.
 - Taking a fixture transcript from unreviewed to signed off through the GUI layer produces a reviewed clean export that matches `render_reviewed_clean`.
 - Sentinel test: no transcript text in logs from review actions.
 
+**Notes (done, Dec 4, 2026)**
+- Each file row in the jobs list has a Review button once PHI detection has run (not while the job runs). Any job in a known output folder with a manifest can be reviewed, including jobs run from the CLI; the run's own config (in its manifest) supplies the entity types and threshold.
+- The view's answers are the only GUI answers that carry transcript text (lines with their canonical offsets, and spans); the page shows them as text nodes only. Errors from Pydantic or the file system are reported by type only.
+- "Raw and redacted views" is a toggle: Raw shows the text with every span highlighted; Redacted replaces the spans the reviewed export would redact (D30) with their tags. The mockup's blind "Raw" mode (only your own tags shown) was not built.
+- Selecting text over a live span approves it with the chosen type (retyping it if needed) instead of adding a manual span (D33).
+- A stale review stays usable; a banner offers "Start the review over", which archives it (D29).
+- `otus.review.export_folder` is now public, for "Open export folder".
+
 ## P4-05: Running on a GPU workstation over SSH
 
 **Goal:** a job, model check or download runs on the GPU host (D27, D28).
