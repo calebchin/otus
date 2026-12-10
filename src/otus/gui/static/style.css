@@ -83,6 +83,7 @@ mark.sp.tag { font-family: var(--mono); font-size: 15px; }
 .legend .a::before { background: var(--hl); border-bottom: 2px solid var(--hl-line); }
 .legend .f::before { background: var(--flag); border-bottom: 2px solid var(--flag-line); }
 .legend .m::before { background: #ececf8; border-bottom: 2px dashed #5b5fa8; }
+.legend .g::before { background: #dcebdd; border-bottom: 3px solid var(--ok); }
 .legend .r::before { border-bottom: 2px dotted #aaa; }
 .aside { display: grid; gap: 16px; align-content: start; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }

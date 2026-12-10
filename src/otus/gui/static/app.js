@@ -244,11 +244,11 @@ $("job-cancel").addEventListener("click", () => { draftLoaded = false; go("jobs"
 // The transcript's text arrives in Python's answer and is shown as text nodes only; it is
 // never logged or sent anywhere else. Offsets are into the canonical text: each line
 // gives its own start.
-const R = { job: null, file: null, view: null, mode: "raw", sort: "order", sel: 0 };
+const R = { job: null, file: null, view: null, mode: "blind", sort: "order", sel: 0 };
 const SPAN_STATE = { proposed: "", approved: "approved", rejected: "rejected", manual: "manual" };
 
 async function openReview(job, file) {
-  Object.assign(R, { job, file, sel: 0, mode: "raw" });
+  Object.assign(R, { job, file, sel: 0, mode: "blind" });
   $("review-title").textContent = file.name;
   R.view = null;
   go("review");
@@ -275,7 +275,10 @@ const textOf = (s) => {
   return line ? line.text.slice(s.start - line.start, s.end - line.start) : "";
 };
 const number = new Map();  // span id -> its number in transcript order (detector spans)
-const listed = () => R.view.spans.slice().sort((a, b) =>
+// Blind mode hides the detectors' proposals: only spans the reviewer added or approved.
+const blind = () => R.mode === "blind";
+const shown = () => R.view.spans.filter((s) => !blind() || s.status === "approved" || (s.manual && s.status !== "rejected"));
+const listed = () => shown().sort((a, b) =>
   R.sort === "conf" ? b.confidence - a.confidence || a.start - b.start : a.start - b.start);
 const signed = () => R.view.state === "signed_off";
 
@@ -314,7 +317,9 @@ function renderDetail(s) {
   const box = $("detail");
   if (!s) {
     return box.replaceChildren(h("h2", {}, "Selected"),
-      h("p", { class: "muted" }, "Nothing proposed. Select words in the transcript to add a redaction."));
+      h("p", { class: "muted" }, blind()
+        ? "Select words in the transcript to tag a redaction."
+        : "Nothing proposed. Select words in the transcript to add a redaction."));
   }
   const off = signed();
   const btn = (label, action, primary = false) =>
@@ -326,7 +331,7 @@ function renderDetail(s) {
   }, R.view.entity_types.map((t) => h("option", { value: t, selected: t === s.entity_type }, t)));
   const bar = h("i");
   bar.style.width = `${s.confidence * 100}%`;
-  const title = s.manual ? "Added by you" : `${s.flagged ? "Flagged" : "Proposed"} #${number.get(s.id)}`;
+  const title = s.manual ? "Added by you" : blind() ? `Matched #${number.get(s.id)}` : `${s.flagged ? "Flagged" : "Proposed"} #${number.get(s.id)}`;
   box.replaceChildren(
     h("h2", {}, title),
     h("div", { class: "row" }, retype, h("span", { class: "meta" }, s.tag)),
@@ -360,8 +365,9 @@ function renderSignoff() {
 
 // Spans drawn in the text: live ones, and rejected ones no live span overlaps.
 function drawn() {
-  const live = R.view.spans.filter((s) => s.status !== "rejected");
-  const dead = R.view.spans.filter((s) => s.status === "rejected" && !live.some((l) => l.start < s.end && s.start < l.end));
+  const spans = shown();
+  const live = spans.filter((s) => s.status !== "rejected");
+  const dead = spans.filter((s) => s.status === "rejected" && !live.some((l) => l.start < s.end && s.start < l.end));
   return [...live, ...dead].sort((a, b) => a.start - b.start);
 }
 
@@ -387,13 +393,14 @@ function renderTranscript(active) {
     return h("div", { class: "turn" }, h("div", { class: "spk" }, line.speaker),
       h("div", { class: "ttext", "data-line": String(i) }, parts));
   }));
-  $("legend").replaceChildren(...[["a", "Proposed"], ["f", "Flagged edge case"], ["m", "Added by you"], ["r", "Rejected"]]
-    .map(([c, label]) => h("span", { class: c }, label)),
+  const keys = blind() ? [["m", "Added by you"], ["g", "You and the detectors agree"]]
+    : [["a", "Proposed"], ["f", "Flagged edge case"], ["m", "Added by you"], ["g", "Approved"], ["r", "Rejected"]];
+  $("legend").replaceChildren(...keys.map(([c, label]) => h("span", { class: c }, label)),
   h("span", {}, asTags ? "Redacted as the signed-off export would be" : "Select words to add a redaction"));
   $("transcript").querySelector("mark.active")?.scrollIntoView({ block: "nearest" });
 }
 
-document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => { R.mode = b.dataset.view; renderReview(); }));
+document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => { R.mode = b.dataset.view; R.sel = 0; renderReview(); }));
 $("sort").addEventListener("change", (e) => {
   const cur = listed()[R.sel];
   R.sort = e.target.value;
@@ -437,7 +444,7 @@ document.addEventListener("mouseup", (e) => {
   pop.hidden = true;
   pending = null;
   const sel = getSelection();
-  if (pages.review.hidden || !R.view || R.mode !== "raw" || signed() || sel.isCollapsed) return;
+  if (pages.review.hidden || !R.view || R.mode === "redacted" || signed() || sel.isCollapsed) return;
   const range = sel.getRangeAt(0);
   const root = range.startContainer.parentElement?.closest(".ttext");
   if (!root || !root.contains(range.endContainer)) return;
